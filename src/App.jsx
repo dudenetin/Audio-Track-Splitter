@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, AlignLeft, ChevronsLeft, X } from 'lucide-react';
 import SourceInputBar from './components/SourceInputBar.jsx';
 import TimelineEditor from './components/TimelineEditor.jsx';
 import LyricsPanel from './components/LyricsPanel.jsx';
@@ -577,8 +577,6 @@ export default function App() {
         stemCount={stemCount}
         onStemCountChange={handleStemCountChange}
         hasAudio={hasAudio}
-        lyricsCollapsed={lyricsCollapsed}
-        onExpandLyrics={() => setLyricsCollapsed(false)}
         isBusy={isSeparating}
       />
 
@@ -639,7 +637,7 @@ export default function App() {
           onLoadDemo={handleLoadDemo}
         />
 
-        {!lyricsCollapsed && (
+        {!lyricsCollapsed ? (
           <LyricsPanel
             metadata={metadata}
             lyrics={lyrics}
@@ -663,6 +661,23 @@ export default function App() {
             }
             onCollapse={() => setLyricsCollapsed(true)}
           />
+        ) : (
+          <aside
+            className="lyrics-dock-collapsed"
+            onClick={() => setLyricsCollapsed(false)}
+            title="Expand Synced Lyrics Panel"
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') setLyricsCollapsed(false);
+            }}
+          >
+            <button type="button" className="adobe-toggle-btn" aria-label="Expand Synced Lyrics Panel">
+              <ChevronsLeft size={14} />
+            </button>
+            <AlignLeft size={16} color="var(--stem-vocals)" />
+            <span className="dock-vertical-label">Synced Lyrics</span>
+          </aside>
         )}
       </main>
 

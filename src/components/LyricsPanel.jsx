@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignLeft,
   Check,
+  ChevronsLeft,
+  ChevronsRight,
   Clock,
   Download,
   Edit3,
   Mic,
   MicOff,
-  PanelRightClose,
   Search,
   Sparkles,
   Upload,
@@ -180,23 +181,20 @@ export default function LyricsPanel({
       <div className="lyrics-header">
         <div className="lyrics-title-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <AlignLeft size={16} color="var(--stem-vocals)" />
-            <span style={{ fontWeight: 700, fontSize: 14 }}>Synced Lyrics</span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span className={`badge ${isSynced ? 'badge-ok' : 'badge-warn'}`}>
-              {SOURCE_LABELS[lyrics?.source] || 'Lyrics'}
-            </span>
             <button
               type="button"
-              className="btn-ghost"
-              style={{ padding: 4, borderRadius: 8 }}
+              className="adobe-toggle-btn"
               onClick={onCollapse}
               title="Collapse Synced Lyrics Panel"
             >
-              <PanelRightClose size={15} />
+              <ChevronsRight size={14} />
             </button>
+            <AlignLeft size={16} color="var(--stem-vocals)" />
+            <span style={{ fontWeight: 700, fontSize: 14 }}>Synced Lyrics</span>
           </div>
+          <span className={`badge ${isSynced ? 'badge-ok' : 'badge-warn'}`}>
+            {SOURCE_LABELS[lyrics?.source] || 'Lyrics'}
+          </span>
         </div>
 
         <div className="lyrics-actions">

@@ -3,7 +3,6 @@ import {
   AudioWaveform,
   Cpu,
   Layers,
-  PanelRightOpen,
   PlayCircle,
   Sparkles,
   Trash2,
@@ -21,16 +20,19 @@ export default function SourceInputBar({
   stemCount,
   onStemCountChange,
   hasAudio,
-  lyricsCollapsed,
-  onExpandLyrics,
   isBusy,
 }) {
   const [ytUrl, setYtUrl] = useState('');
   const fileInputRef = useRef(null);
+  const ytInputRef = useRef(null);
 
   const handleYouTubeSubmit = (e) => {
-    e.preventDefault();
-    if (!ytUrl.trim() || isBusy) return;
+    if (e) e.preventDefault();
+    if (isBusy) return;
+    if (!ytUrl.trim()) {
+      ytInputRef.current?.focus();
+      return;
+    }
     onSubmitYouTube(ytUrl.trim());
   };
 
@@ -79,10 +81,11 @@ export default function SourceInputBar({
           Upload
         </button>
 
-        {/* Source -> Options (4/6 Stems + Quick/AI Engine) -> Generate CTA */}
+        {/* Source -> Options (4/6 Stems + Quick/AI Engine) -> Prominent Logo-Themed Generate CTA */}
         <form className="yt-form" onSubmit={handleYouTubeSubmit}>
           <Youtube size={16} color="#ff453a" style={{ flexShrink: 0 }} />
           <input
+            ref={ytInputRef}
             type="text"
             className="yt-input"
             placeholder="Paste YouTube URL (watch?v=... or youtu.be/...)"
@@ -146,10 +149,12 @@ export default function SourceInputBar({
 
         <button
           type="button"
-          className="btn btn-primary"
-          disabled={isBusy || !ytUrl.trim()}
+          className="btn btn-generate"
+          disabled={isBusy}
           onClick={handleYouTubeSubmit}
+          title="Split audio tracks and sync lyrics from YouTube URL"
         >
+          <Sparkles size={13} />
           Generate
         </button>
 
@@ -176,18 +181,6 @@ export default function SourceInputBar({
           <PlayCircle size={14} />
           Demo
         </button>
-
-        {lyricsCollapsed && (
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={onExpandLyrics}
-            title="Show Synced Lyrics Panel"
-          >
-            <PanelRightOpen size={14} />
-            Lyrics
-          </button>
-        )}
       </div>
     </header>
   );
