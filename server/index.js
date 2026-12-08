@@ -150,7 +150,7 @@ function parseVttOrSrtCaptions(raw = '') {
 // Helper: Query LRCLIB first, then fall back to iTunes + Lyrics.ovh if LRCLIB is blocked or misses
 async function queryLrcLib({ trackName, artistName, albumName, duration, query }) {
   const headers = {
-    'User-Agent': 'HoneyfaStudio/2.0.0 (local-audio-splitter)',
+    'User-Agent': 'HoneyFaStudio/2.0.0 (local-audio-splitter)',
   };
 
   const formatRecord = (rec) => {
@@ -947,7 +947,7 @@ async function startServer() {
   }
 
   app.listen(PORT, () => {
-    console.log(`Honeyfa Studio running at http://localhost:${PORT}`);
+    console.log(`HoneyFa Studio running at http://localhost:${PORT}`);
   });
 }
 

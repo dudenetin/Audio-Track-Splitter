@@ -56,7 +56,7 @@ export default function SourceInputBar({
           <AudioWaveform size={17} />
         </div>
         <div>
-          <div className="brand-title">Honeyfa Studio</div>
+          <div className="brand-title">HoneyFa Studio</div>
           <div className="brand-sub">AI Stem &amp; Tune Workspace</div>
         </div>
       </div>

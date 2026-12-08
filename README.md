@@ -1,4 +1,4 @@
-# Honeyfa Studio — Audio & YouTube Track Splitter + Synced Lyrics
+# HoneyFa Studio — Audio & YouTube Track Splitter + Synced Lyrics
 
 Standalone multi-track audio stem separation studio and synced lyrics player built with Node.js, Express, Vite, React, and Web Audio API.
 

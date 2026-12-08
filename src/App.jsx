@@ -338,7 +338,7 @@ export default function App() {
     const demoBuf = generateDemoAudioBuffer(ctx);
     setMetadata({
       title: 'Midnight Studio Pulse (Interactive Demo)',
-      artist: 'Honeyfa Synthesizer',
+      artist: 'HoneyFa Synthesizer',
       album: 'Multi-Stem Showcase',
       duration: demoBuf.duration,
       coverUrl: null,
