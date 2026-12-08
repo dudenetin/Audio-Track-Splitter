@@ -81,6 +81,8 @@ export default function App() {
   const [transcribeProgress, setTranscribeProgress] = useState(0);
   const [transcribeStatus, setTranscribeStatus] = useState('');
 
+  const [lyricsCollapsed, setLyricsCollapsed] = useState(false);
+
   const [isExportingMix, setIsExportingMix] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
 
@@ -575,6 +577,8 @@ export default function App() {
         stemCount={stemCount}
         onStemCountChange={handleStemCountChange}
         hasAudio={hasAudio}
+        lyricsCollapsed={lyricsCollapsed}
+        onExpandLyrics={() => setLyricsCollapsed(false)}
         isBusy={isSeparating}
       />
 
@@ -590,7 +594,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="workspace-main">
+      <main className={`workspace-main ${lyricsCollapsed ? 'lyrics-collapsed' : ''}`}>
         <TimelineEditor
           metadata={metadata}
           hasAudio={hasAudio}
@@ -635,28 +639,31 @@ export default function App() {
           onLoadDemo={handleLoadDemo}
         />
 
-        <LyricsPanel
-          metadata={metadata}
-          lyrics={lyrics}
-          lyricsCandidates={lyricsCandidates}
-          searchNotice={searchNotice}
-          currentTime={currentTime}
-          hasAudio={hasAudio}
-          vocalsMuted={stemStates.vocals?.muted}
-          vocalsSolo={stemStates.vocals?.solo}
-          isTranscribing={isTranscribing}
-          transcribeProgress={transcribeProgress}
-          transcribeStatus={transcribeStatus}
-          onToggleKaraoke={handleToggleKaraoke}
-          onToggleSoloVocals={handleToggleSoloVocals}
-          onSeek={handleSeek}
-          onSearchLyrics={handleSearchLyrics}
-          onSelectLyrics={(cand) => setLyrics(cand)}
-          onRunWhisper={handleRunWhisper}
-          onUpdateLyricsLines={(lines, isSynced, source) =>
-            setLyrics({ source, isSynced, lines, rawLrc: '' })
-          }
-        />
+        {!lyricsCollapsed && (
+          <LyricsPanel
+            metadata={metadata}
+            lyrics={lyrics}
+            lyricsCandidates={lyricsCandidates}
+            searchNotice={searchNotice}
+            currentTime={currentTime}
+            hasAudio={hasAudio}
+            vocalsMuted={stemStates.vocals?.muted}
+            vocalsSolo={stemStates.vocals?.solo}
+            isTranscribing={isTranscribing}
+            transcribeProgress={transcribeProgress}
+            transcribeStatus={transcribeStatus}
+            onToggleKaraoke={handleToggleKaraoke}
+            onToggleSoloVocals={handleToggleSoloVocals}
+            onSeek={handleSeek}
+            onSearchLyrics={handleSearchLyrics}
+            onSelectLyrics={(cand) => setLyrics(cand)}
+            onRunWhisper={handleRunWhisper}
+            onUpdateLyricsLines={(lines, isSynced, source) =>
+              setLyrics({ source, isSynced, lines, rawLrc: '' })
+            }
+            onCollapse={() => setLyricsCollapsed(true)}
+          />
+        )}
       </main>
 
       <TransportBar

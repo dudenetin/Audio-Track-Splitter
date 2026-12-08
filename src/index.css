@@ -270,6 +270,10 @@ button {
   background: var(--border);
 }
 
+.workspace-main.lyrics-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 @media (max-width: 860px) {
   .workspace-main {
     grid-template-columns: 1fr;
@@ -616,11 +620,12 @@ button {
   max-width: 540px;
   width: 100%;
   padding: 36px 28px;
-  border-radius: var(--radius-lg);
-  border: 1.5px dashed var(--border-strong);
-  background: var(--bg-glass);
-  backdrop-filter: blur(22px);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  border-radius: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.08) 0%, rgba(20, 26, 40, 0.72) 100%);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   display: flex;
   flex-direction: column;
   align-items: center;

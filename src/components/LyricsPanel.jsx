@@ -7,6 +7,7 @@ import {
   Edit3,
   Mic,
   MicOff,
+  PanelRightClose,
   Search,
   Sparkles,
   Upload,
@@ -52,6 +53,7 @@ export default function LyricsPanel({
   onSelectLyrics,
   onRunWhisper,
   onUpdateLyricsLines,
+  onCollapse,
 }) {
   const [offsetSec, setOffsetSec] = useState(0);
   const [autoFollow, setAutoFollow] = useState(true);
@@ -181,9 +183,20 @@ export default function LyricsPanel({
             <AlignLeft size={16} color="var(--stem-vocals)" />
             <span style={{ fontWeight: 700, fontSize: 14 }}>Synced Lyrics</span>
           </div>
-          <span className={`badge ${isSynced ? 'badge-ok' : 'badge-warn'}`}>
-            {SOURCE_LABELS[lyrics?.source] || 'Lyrics'}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span className={`badge ${isSynced ? 'badge-ok' : 'badge-warn'}`}>
+              {SOURCE_LABELS[lyrics?.source] || 'Lyrics'}
+            </span>
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ padding: 4, borderRadius: 8 }}
+              onClick={onCollapse}
+              title="Collapse Synced Lyrics Panel"
+            >
+              <PanelRightClose size={15} />
+            </button>
+          </div>
         </div>
 
         <div className="lyrics-actions">
