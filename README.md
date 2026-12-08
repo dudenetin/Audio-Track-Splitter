@@ -1,4 +1,4 @@
-# StemLab Studio — Audio & YouTube Track Splitter + Synced Lyrics
+# Honeyfa Studio — Audio & YouTube Track Splitter + Synced Lyrics
 
 Standalone multi-track audio stem separation studio and synced lyrics player built with Node.js, Express, Vite, React, and Web Audio API.
 
@@ -9,14 +9,14 @@ Standalone multi-track audio stem separation studio and synced lyrics player bui
    - **YouTube Link Extraction:** Paste any `youtube.com` or `youtu.be` URL to extract audio (`yt-dlp` via `youtube-dl-exec` + `ffmpeg-static`, with `youtubei.js` fallback) and timed captions/transcripts.
    - **Built-in Demo Track:** Instant 24-second multi-part stereo showcase with synced lyrics.
 
-2. **4-Stem Track Separation & Interactive Timeline Editor**
-   - Splits audio into **Vocals**, **Drums**, **Bass**, and **Other / Instruments**.
+2. **4-Stem & 6-Stem Track Separation + iOS Glass Timeline Editor**
+   - Switch between **4 Stems** (`Vocals`, `Drums`, `Bass`, `Other`) and **6 Stems** (`Vocals`, `Drums`, `Bass`, `Piano / Keys`, `Guitar`, `Other`).
    - **Fast Spectral DSP Engine:** Custom Web Worker executing Hann-windowed STFT, Harmonic-Percussive Source Separation (HPSS), Mid-Side center dominance, and partition-of-unity Wiener masking.
    - **AI HTDemucs Engine (Optional):** Browser-side neural separation via `demucs-web` + `onnxruntime-web` (WebGPU/WASM).
    - **DAW Multi-Track Controls:** Sample-accurate Web Audio playback with per-stem **Mute (M)**, **Solo (S)**, **Volume**, **Stereo Pan**, live **VU level meters**, interactive timeline scrubbing, **1x–8x zoom**, **A/B loop region** selection on the ruler, speed control (`0.5x–1.5x`), individual stem `.wav` export, and full custom mix `.wav` export.
 
 3. **Dedicated Synced Lyrics Studio**
-   - Multi-source lyrics pipeline: YouTube timed captions, embedded ID3 lyrics, **LRCLIB** synced `.lrc` lookup, and optional local **Whisper AI** vocal transcription (`@huggingface/transformers`).
+   - Multi-source lyrics pipeline: YouTube timed captions, embedded ID3 lyrics, LRCLIB / Lyrics.ovh fallback lookup, and optional local **Whisper AI** vocal transcription (`@huggingface/transformers`).
    - Auto-scrolling highlighted active line, click-any-line-to-seek, sync offset nudge (`±0.2s`), **Karaoke (Mute Vocals)** & **Vocals Only** quick toggles, **Tap-to-Sync**, `.lrc`/`.srt` import & `.lrc` export.
 
 ## Quick Start

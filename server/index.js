@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
+import { spawn } from 'node:child_process';
 import { parseFile } from 'music-metadata';
 import ffmpegPath from 'ffmpeg-static';
 import youtubedl from 'youtube-dl-exec';
@@ -16,9 +17,11 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const CACHE_DIR = path.join(ROOT_DIR, '.cache');
 const UPLOADS_DIR = path.join(CACHE_DIR, 'uploads');
 const YOUTUBE_DIR = path.join(CACHE_DIR, 'youtube');
+const TMP_DIR = path.join(CACHE_DIR, 'tmp');
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(YOUTUBE_DIR, { recursive: true });
+fs.mkdirSync(TMP_DIR, { recursive: true });
 
 const PORT = Number(process.env.PORT || 5175);
 const IS_PROD = process.argv.includes('--prod') || process.env.NODE_ENV === 'production';
@@ -147,7 +150,7 @@ function parseVttOrSrtCaptions(raw = '') {
 // Helper: Query LRCLIB first, then fall back to iTunes + Lyrics.ovh if LRCLIB is blocked or misses
 async function queryLrcLib({ trackName, artistName, albumName, duration, query }) {
   const headers = {
-    'User-Agent': 'StemLabStudio/1.0.0 (local-audio-splitter)',
+    'User-Agent': 'HoneyfaStudio/2.0.0 (local-audio-splitter)',
   };
 
   const formatRecord = (rec) => {
@@ -511,6 +514,11 @@ const upload = multer({
   limits: { fileSize: 200 * 1024 * 1024 },
 });
 
+const memUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 250 * 1024 * 1024 },
+});
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '5mb' }));
@@ -521,6 +529,12 @@ async function startServer() {
     res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');
     next();
   });
+
+  // Serve ONNX Runtime Web WASM assets locally so AI Engine needs no external CDN
+  const ortDistDir = path.join(ROOT_DIR, 'node_modules', 'onnxruntime-web', 'dist');
+  if (fs.existsSync(ortDistDir)) {
+    app.use('/ort-wasm', express.static(ortDistDir));
+  }
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -859,6 +873,54 @@ async function startServer() {
     }
   });
 
+  // Transcode exported WAV blob into compact MP3 or lossless FLAC via ffmpeg
+  app.post('/api/transcode', memUpload.single('audio'), async (req, res) => {
+    const format = String(req.query.format || req.body?.format || 'mp3').toLowerCase();
+    if (!['mp3', 'flac'].includes(format)) {
+      return res.status(400).json({ error: 'Unsupported format. Use mp3 or flac.' });
+    }
+    if (!req.file?.buffer) {
+      return res.status(400).json({ error: 'No WAV audio payload provided.' });
+    }
+
+    const ffmpegBin = ffmpegPath && fs.existsSync(ffmpegPath) ? ffmpegPath : 'ffmpeg';
+    const jobId = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const inPath = path.join(TMP_DIR, `${jobId}.wav`);
+    const outPath = path.join(TMP_DIR, `${jobId}.${format}`);
+
+    try {
+      fs.writeFileSync(inPath, req.file.buffer);
+      const args =
+        format === 'mp3'
+          ? ['-y', '-i', inPath, '-vn', '-codec:a', 'libmp3lame', '-b:a', '192k', outPath]
+          : ['-y', '-i', inPath, '-vn', '-codec:a', 'flac', '-compression_level', '5', outPath];
+
+      await new Promise((resolve, reject) => {
+        const proc = spawn(ffmpegBin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        proc.stderr.on('data', (d) => {
+          stderr += d.toString();
+        });
+        proc.on('error', (err) => reject(err));
+        proc.on('close', (code) => {
+          if (code === 0 && fs.existsSync(outPath)) resolve();
+          else reject(new Error(stderr.slice(-300) || `ffmpeg exited with code ${code}`));
+        });
+      });
+
+      const outBuf = fs.readFileSync(outPath);
+      res.setHeader('Content-Type', format === 'mp3' ? 'audio/mpeg' : 'audio/flac');
+      res.setHeader('Content-Length', outBuf.length);
+      res.send(outBuf);
+    } catch (err) {
+      console.error('Transcode error:', err);
+      res.status(500).json({ error: `Audio transcode failed: ${err.message}` });
+    } finally {
+      try { if (fs.existsSync(inPath)) fs.unlinkSync(inPath); } catch {}
+      try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch {}
+    }
+  });
+
   if (IS_PROD) {
     const distDir = path.join(ROOT_DIR, 'dist');
     app.use(express.static(distDir));
@@ -876,7 +938,7 @@ async function startServer() {
   }
 
   app.listen(PORT, () => {
-    console.log(`StemLab Studio running at http://localhost:${PORT}`);
+    console.log(`Honeyfa Studio running at http://localhost:${PORT}`);
   });
 }
 

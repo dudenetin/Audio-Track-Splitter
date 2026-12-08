@@ -5,21 +5,29 @@ import {
   Guitar,
   Mic2,
   Music,
+  Piano,
   RefreshCw,
+  Repeat,
+  ShieldCheck,
+  Sparkles,
   Upload,
+  VolumeX,
   Waves,
   ZoomIn,
   ZoomOut,
-  Repeat,
 } from 'lucide-react';
+import MidiTuneTrack from './MidiTuneTrack.jsx';
 import { formatDisplayTime } from '../utils/lrcParser.js';
 
-export const STEM_META = [
-  { key: 'vocals', label: 'Vocals', subtitle: 'Lead & harmonies', color: '#ff5e7e', Icon: Mic2 },
-  { key: 'drums', label: 'Drums', subtitle: 'Kick, snare & hats', color: '#f59e0b', Icon: Drum },
-  { key: 'bass', label: 'Bass', subtitle: 'Sub & bassline', color: '#06b6d4', Icon: Waves },
-  { key: 'other', label: 'Other', subtitle: 'Guitars, keys & synths', color: '#8b5cf6', Icon: Guitar },
-];
+export const STEM_META_CATALOG = {
+  vocals: { key: 'vocals', label: 'Vocals', subtitle: 'Lead & studio voice', color: '#ff375f', Icon: Mic2 },
+  drums: { key: 'drums', label: 'Drums', subtitle: 'Kick, snare & hats', color: '#ff9f0a', Icon: Drum },
+  bass: { key: 'bass', label: 'Bass', subtitle: 'Sub & bassline', color: '#32ade6', Icon: Waves },
+  piano: { key: 'piano', label: 'Piano / Keys', subtitle: 'Chords & keys', color: '#64d2ff', Icon: Piano },
+  guitar: { key: 'guitar', label: 'Guitar', subtitle: 'Plucks & riffs', color: '#bf5af2', Icon: Guitar },
+  other: { key: 'other', label: 'Other', subtitle: 'Pads & instruments', color: '#5e5ce6', Icon: Sparkles },
+  noise: { key: 'noise', label: 'Noise / Hiss', subtitle: 'Removed by default', color: '#8e8e93', Icon: VolumeX },
+};
 
 function WaveformCanvas({
   peaks,
@@ -36,7 +44,7 @@ function WaveformCanvas({
 }) {
   const canvasRef = useRef(null);
   const wrapRef = useRef(null);
-  const [size, setSize] = useState({ width: 600, height: 96 });
+  const [size, setSize] = useState({ width: 600, height: 80 });
   const isDraggingRef = useRef(false);
 
   useEffect(() => {
@@ -66,26 +74,23 @@ function WaveformCanvas({
     const { width, height } = size;
     ctx.clearRect(0, 0, width, height);
 
-    // Subtle center axis line
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, height / 2);
     ctx.lineTo(width, height / 2);
     ctx.stroke();
 
-    // Loop highlight region
     const span = Math.max(0.0001, viewEnd - viewStart);
     if (loopEnabled && duration > 0 && loopEnd > loopStart) {
       const lx1 = ((loopStart / duration - viewStart) / span) * width;
       const lx2 = ((loopEnd / duration - viewStart) / span) * width;
       if (lx2 >= 0 && lx1 <= width) {
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.11)';
+        ctx.fillStyle = 'rgba(10, 132, 255, 0.14)';
         ctx.fillRect(Math.max(0, lx1), 0, Math.min(width, lx2) - Math.max(0, lx1), height);
       }
     }
 
-    // Draw mirrored waveform bars
     if (peaks && peaks.length > 0) {
       const barW = 2;
       const gap = 1;
@@ -93,7 +98,6 @@ function WaveformCanvas({
       const numBars = Math.floor(width / stepPx);
       const midY = height / 2;
       const maxAmp = height * 0.42;
-
       const playFrac = duration > 0 ? currentTime / duration : 0;
 
       for (let i = 0; i < numBars; i++) {
@@ -105,17 +109,15 @@ function WaveformCanvas({
 
         const isPlayed = songFrac <= playFrac;
         ctx.fillStyle = dimmed
-          ? 'rgba(100, 116, 139, 0.35)'
+          ? 'rgba(142, 142, 147, 0.25)'
           : isPlayed
           ? color
-          : `${color}66`;
+          : `${color}5c`;
 
-        const x = i * stepPx;
-        ctx.fillRect(x, midY - barH, barW, barH * 2);
+        ctx.fillRect(i * stepPx, midY - barH, barW, barH * 2);
       }
     }
 
-    // Playhead vertical needle
     if (duration > 0) {
       const playFrac = currentTime / duration;
       const px = ((playFrac - viewStart) / span) * width;
@@ -134,8 +136,7 @@ function WaveformCanvas({
     if (!wrapRef.current || duration <= 0) return 0;
     const rect = wrapRef.current.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const songFrac = viewStart + frac * (viewEnd - viewStart);
-    return Math.max(0, Math.min(duration, songFrac * duration));
+    return Math.max(0, Math.min(duration, (viewStart + frac * (viewEnd - viewStart)) * duration));
   };
 
   return (
@@ -172,7 +173,7 @@ function RulerCanvas({
 }) {
   const canvasRef = useRef(null);
   const wrapRef = useRef(null);
-  const [size, setSize] = useState({ width: 600, height: 32 });
+  const [size, setSize] = useState({ width: 600, height: 28 });
   const dragOriginRef = useRef(null);
 
   useEffect(() => {
@@ -201,7 +202,6 @@ function RulerCanvas({
 
     const { width, height } = size;
     ctx.clearRect(0, 0, width, height);
-
     if (duration <= 0) return;
 
     const span = Math.max(0.0001, viewEnd - viewStart);
@@ -209,43 +209,40 @@ function RulerCanvas({
     const endSec = viewEnd * duration;
     const visibleSec = endSec - startSec;
 
-    // Loop bar at top of ruler
     if (loopEnabled && loopEnd > loopStart) {
       const lx1 = ((loopStart / duration - viewStart) / span) * width;
       const lx2 = ((loopEnd / duration - viewStart) / span) * width;
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
-      ctx.fillRect(Math.max(0, lx1), 0, Math.min(width, lx2) - Math.max(0, lx1), 7);
+      ctx.fillStyle = 'rgba(10, 132, 255, 0.35)';
+      ctx.fillRect(Math.max(0, lx1), 0, Math.min(width, lx2) - Math.max(0, lx1), 6);
     }
 
-    // Determine clean tick spacing
     const targetTicks = Math.max(4, Math.floor(width / 90));
     const rawStep = visibleSec / targetTicks;
     const niceSteps = [1, 2, 5, 10, 15, 30, 60, 120];
     const tickStep = niceSteps.find((s) => s >= rawStep) || 60;
 
     const firstTick = Math.ceil(startSec / tickStep) * tickStep;
-    ctx.font = '10px JetBrains Mono, monospace';
+    ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillStyle = '#94a3b8';
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
     ctx.lineWidth = 1;
 
     for (let t = firstTick; t <= endSec; t += tickStep) {
       const x = ((t - startSec) / visibleSec) * width;
       ctx.beginPath();
-      ctx.moveTo(x, height - 10);
+      ctx.moveTo(x, height - 9);
       ctx.lineTo(x, height);
       ctx.stroke();
-      ctx.fillText(formatDisplayTime(t), x + 4, height - 12);
+      ctx.fillText(formatDisplayTime(t), x + 4, height - 11);
     }
 
-    // Playhead triangle
     const px = ((currentTime - startSec) / visibleSec) * width;
     if (px >= -4 && px <= width + 4) {
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = '#0a84ff';
       ctx.beginPath();
       ctx.moveTo(px - 5, 0);
       ctx.lineTo(px + 5, 0);
-      ctx.lineTo(px, 9);
+      ctx.lineTo(px, 8);
       ctx.closePath();
       ctx.fill();
     }
@@ -292,9 +289,24 @@ function RulerCanvas({
 export default function TimelineEditor({
   metadata,
   hasAudio,
+  activeStemKeys,
   stemPeaks,
   stemStates,
   stemLevels,
+  studioVoiceEnabled,
+  onToggleStudioVoice,
+  midiNotes,
+  midiKeyLabel,
+  midiMode,
+  midiTone,
+  midiState,
+  onToggleMidiMute,
+  onToggleMidiSolo,
+  onMidiVolumeChange,
+  onMidiToneChange,
+  onExtractMidiExact,
+  onGenerateMidiInspire,
+  onDownloadMidi,
   duration,
   currentTime,
   loopEnabled,
@@ -318,7 +330,7 @@ export default function TimelineEditor({
   onLoadDemo,
 }) {
   const [zoom, setZoom] = useState(1);
-  const [panOffset, setPanOffset] = useState(0); // 0 .. (1 - 1/zoom)
+  const [panOffset, setPanOffset] = useState(0);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   const viewSpan = 1 / zoom;
@@ -326,7 +338,8 @@ export default function TimelineEditor({
   const viewStart = Math.min(panOffset, maxOffset);
   const viewEnd = viewStart + viewSpan;
 
-  const anySolo = Object.values(stemStates).some((s) => s.solo);
+  const anySolo =
+    activeStemKeys.some((k) => stemStates[k]?.solo) || Boolean(midiState?.solo);
 
   const handleZoomChange = (nextZoom) => {
     const clamped = Math.max(1, Math.min(8, nextZoom));
@@ -355,13 +368,15 @@ export default function TimelineEditor({
               if (file) onUploadFile(file);
             }}
           >
-            <div className="brand-icon" style={{ width: 52, height: 52, borderRadius: 14 }}>
-              <Music size={24} />
+            <div className="brand-icon" style={{ width: 56, height: 56, borderRadius: 16 }}>
+              <Music size={26} />
             </div>
-            <h2 style={{ margin: 0, fontSize: 20 }}>Drop an MP3 / Audio file or paste a YouTube link</h2>
-            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', maxWidth: 420, lineHeight: 1.55 }}>
-              StemLab splits audio into <strong>Vocals, Drums, Bass &amp; Other</strong> stems in an interactive
-              multi-track DAW timeline with live Mute, Solo, Volume, Pan &amp; synced lyrics.
+            <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, letterSpacing: '-0.02em' }}>
+              Drop an audio track or paste a YouTube link
+            </h2>
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', maxWidth: 440, lineHeight: 1.55 }}>
+              Split songs into <strong>4 or 6 stems</strong> with automatic <strong>Noise Removal</strong>,
+              <strong> Studio Voice Clarity</strong>, <strong>MIDI / Inspiration Tune</strong> extraction, and synced lyrics.
             </p>
             <div style={{ display: 'flex', gap: 10, marginTop: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
               <label className="btn btn-primary" style={{ cursor: 'pointer' }}>
@@ -378,7 +393,7 @@ export default function TimelineEditor({
                 />
               </label>
               <button type="button" className="btn btn-secondary" onClick={onLoadDemo}>
-                Load Interactive Demo Track
+                Load Demo Track
               </button>
             </div>
           </div>
@@ -396,14 +411,15 @@ export default function TimelineEditor({
               {metadata.coverUrl ? (
                 <img src={metadata.coverUrl} alt={metadata.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               ) : (
-                <Music size={18} color="#64748b" />
+                <Music size={18} color="#94a3b8" />
               )}
             </div>
             <div style={{ minWidth: 0 }}>
               <div className="track-title">{metadata.title || 'Untitled Track'}</div>
               <div className="track-artist">
                 <span>{metadata.artist || 'Unknown Artist'}</span>
-                <span className="badge">{engine === 'demucs' ? 'AI HTDemucs' : 'Spectral DSP'}</span>
+                <span className="badge">{engine === 'demucs' ? 'AI Engine' : 'Quick'}</span>
+                <span className="badge badge-ok">Noise Removed</span>
                 {loopEnabled && (
                   <button
                     type="button"
@@ -427,7 +443,7 @@ export default function TimelineEditor({
               disabled={zoom <= 1}
               title="Zoom Out Timeline"
             >
-              <ZoomOut size={15} />
+              <ZoomOut size={14} />
             </button>
             <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
               {zoom.toFixed(1)}x
@@ -439,14 +455,14 @@ export default function TimelineEditor({
               disabled={zoom >= 8}
               title="Zoom In Timeline"
             >
-              <ZoomIn size={15} />
+              <ZoomIn size={14} />
             </button>
 
             <button
               type="button"
               className="btn btn-secondary"
               onClick={onResetAllMix}
-              title="Reset Mute, Solo, Volume & Pan on all stems"
+              title="Reset Mute, Solo, Volume & Pan (keeps Noise muted)"
             >
               Reset Mix
             </button>
@@ -456,7 +472,7 @@ export default function TimelineEditor({
                 type="button"
                 className="btn btn-secondary"
                 onClick={onReseparate}
-                title={`Re-split stems using ${engine === 'demucs' ? 'AI HTDemucs' : 'Fast DSP'}`}
+                title="Re-split audio with current Stem Count & Engine"
               >
                 <RefreshCw size={13} />
                 Re-split
@@ -484,19 +500,8 @@ export default function TimelineEditor({
       )}
 
       {zoom > 1 && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            padding: '5px 16px',
-            background: '#0d111a',
-            borderBottom: '1px solid var(--border)',
-            fontSize: 11,
-            color: 'var(--text-muted)',
-          }}
-        >
-          <span>Timeline Scroll:</span>
+        <div className="zoom-scroll-bar">
+          <span>Pan:</span>
           <input
             type="range"
             min={0}
@@ -515,7 +520,7 @@ export default function TimelineEditor({
       <div className="tracks-scroll-area">
         <div className="timeline-ruler-row">
           <div className="ruler-corner">
-            <span>4 Stem Channels</span>
+            <span>{activeStemKeys.length} Tracks + Tune</span>
             <span>M / S</span>
           </div>
           <RulerCanvas
@@ -531,7 +536,10 @@ export default function TimelineEditor({
           />
         </div>
 
-        {STEM_META.map(({ key, label, subtitle, color, Icon }) => {
+        {activeStemKeys.map((key) => {
+          const meta = STEM_META_CATALOG[key];
+          if (!meta) return null;
+          const { label, subtitle, color, Icon } = meta;
           const st = stemStates[key] || { volume: 1, muted: false, solo: false, pan: 0 };
           const isAudible = anySolo ? st.solo && !st.muted : !st.muted;
           const level = isAudible ? stemLevels[key] || 0 : 0;
@@ -543,10 +551,25 @@ export default function TimelineEditor({
 
                 <div className="stem-header">
                   <div className="stem-title-group">
-                    <Icon size={15} color={color} />
+                    <Icon size={14} color={color} />
                     <div>
-                      <div>{label}</div>
-                      <div style={{ fontSize: 10.5, fontWeight: 400, color: 'var(--text-muted)' }}>{subtitle}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <span>{label}</span>
+                        {key === 'vocals' && (
+                          <button
+                            type="button"
+                            className={`voice-pill ${studioVoiceEnabled ? 'active' : ''}`}
+                            onClick={onToggleStudioVoice}
+                            title="Adobe-style Studio Voice clarity EQ & compression"
+                          >
+                            <ShieldCheck size={10} />
+                            Studio
+                          </button>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 10, fontWeight: 400, color: 'var(--text-muted)' }}>
+                        {subtitle}
+                      </div>
                     </div>
                   </div>
 
@@ -572,7 +595,7 @@ export default function TimelineEditor({
                       className="btn-ghost"
                       style={{ padding: 4, borderRadius: 5 }}
                       onClick={() => onDownloadStem(key)}
-                      title={`Download ${label} stem (.wav)`}
+                      title={`Download ${label} stem`}
                       disabled={!hasAudio}
                     >
                       <Download size={13} />
@@ -582,7 +605,7 @@ export default function TimelineEditor({
 
                 <div className="stem-sliders">
                   <div className="slider-row">
-                    <span style={{ width: 28 }}>Vol</span>
+                    <span style={{ width: 24 }}>Vol</span>
                     <input
                       type="range"
                       min={0}
@@ -592,15 +615,15 @@ export default function TimelineEditor({
                       onChange={(e) => onVolumeChange(key, Number(e.target.value))}
                       onDoubleClick={() => onVolumeChange(key, 1)}
                       style={{ accentColor: color }}
-                      title="Volume (double-click to reset to 100%)"
+                      title="Volume (double-click to reset)"
                     />
-                    <span style={{ width: 36, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                    <span style={{ width: 34, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
                       {Math.round(st.volume * 100)}%
                     </span>
                   </div>
 
                   <div className="slider-row">
-                    <span style={{ width: 28 }}>Pan</span>
+                    <span style={{ width: 24 }}>Pan</span>
                     <input
                       type="range"
                       min={-1}
@@ -612,7 +635,7 @@ export default function TimelineEditor({
                       style={{ accentColor: '#94a3b8' }}
                       title="Stereo Pan (double-click to center)"
                     />
-                    <span style={{ width: 36, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
+                    <span style={{ width: 34, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
                       {st.pan === 0 ? 'C' : st.pan < 0 ? `L${Math.round(-st.pan * 100)}` : `R${Math.round(st.pan * 100)}`}
                     </span>
                   </div>
@@ -622,7 +645,7 @@ export default function TimelineEditor({
                       className="vu-bar-fill"
                       style={{
                         width: `${Math.round(level * 100)}%`,
-                        background: level > 0.88 ? '#ef4444' : color,
+                        background: level > 0.88 ? '#ff453a' : color,
                       }}
                     />
                   </div>
@@ -645,6 +668,33 @@ export default function TimelineEditor({
             </div>
           );
         })}
+
+        {hasAudio && (
+          <MidiTuneTrack
+            notes={midiNotes}
+            keyLabel={midiKeyLabel}
+            mode={midiMode}
+            tone={midiTone}
+            midiState={midiState}
+            level={stemLevels.midi}
+            anySolo={anySolo}
+            duration={duration}
+            currentTime={currentTime}
+            viewStart={viewStart}
+            viewEnd={viewEnd}
+            loopEnabled={loopEnabled}
+            loopStart={loopStart}
+            loopEnd={loopEnd}
+            onToggleMute={onToggleMidiMute}
+            onToggleSolo={onToggleMidiSolo}
+            onVolumeChange={onMidiVolumeChange}
+            onToneChange={onMidiToneChange}
+            onExtractExact={onExtractMidiExact}
+            onGenerateInspiration={onGenerateMidiInspire}
+            onDownloadMidi={onDownloadMidi}
+            onSeek={onSeek}
+          />
+        )}
       </div>
     </section>
   );

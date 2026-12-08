@@ -1,9 +1,8 @@
-// Encodes AudioBuffer or stereo Float32Arrays to 16-bit PCM WAV Blob
+// Encodes AudioBuffer to 16-bit PCM WAV, applies Studio Voice FX offline, and transcodes to MP3 / FLAC via /api/transcode
 
 export function encodeAudioBufferToWav(audioBuffer) {
   const numChannels = Math.min(2, audioBuffer.numberOfChannels);
   const sampleRate = audioBuffer.sampleRate;
-  const length = audioBuffer.length;
   const left = audioBuffer.getChannelData(0);
   const right = numChannels > 1 ? audioBuffer.getChannelData(1) : left;
 
@@ -28,13 +27,13 @@ export function encodeChannelsToWav(left, right, sampleRate = 44100, numChannels
   view.setUint32(4, 36 + dataSize, true);
   writeString(8, 'WAVE');
   writeString(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * blockAlign, true);
   view.setUint16(32, blockAlign, true);
-  view.setUint16(34, 16, true); // bits per sample
+  view.setUint16(34, 16, true);
   writeString(36, 'data');
   view.setUint32(40, dataSize, true);
 
@@ -53,7 +52,63 @@ export function encodeChannelsToWav(left, right, sampleRate = 44100, numChannels
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-export async function renderMixToWav(stemBuffers, stemStates, masterVolume = 1.0) {
+function connectStudioVoiceChain(offline, sourceNode, destNode) {
+  const hpf = offline.createBiquadFilter();
+  hpf.type = 'highpass';
+  hpf.frequency.value = 78;
+
+  const warmth = offline.createBiquadFilter();
+  warmth.type = 'lowshelf';
+  warmth.frequency.value = 195;
+  warmth.gain.value = 2.4;
+
+  const demud = offline.createBiquadFilter();
+  demud.type = 'peaking';
+  demud.frequency.value = 380;
+  demud.Q.value = 1.1;
+  demud.gain.value = -2.6;
+
+  const presence = offline.createBiquadFilter();
+  presence.type = 'peaking';
+  presence.frequency.value = 3800;
+  presence.Q.value = 1.0;
+  presence.gain.value = 3.4;
+
+  const air = offline.createBiquadFilter();
+  air.type = 'highshelf';
+  air.frequency.value = 10500;
+  air.gain.value = 2.2;
+
+  const comp = offline.createDynamicsCompressor();
+  comp.threshold.value = -19;
+  comp.knee.value = 12;
+  comp.ratio.value = 3.2;
+  comp.attack.value = 0.004;
+  comp.release.value = 0.14;
+
+  sourceNode.connect(hpf);
+  hpf.connect(warmth);
+  warmth.connect(demud);
+  demud.connect(presence);
+  presence.connect(air);
+  air.connect(comp);
+  comp.connect(destNode);
+}
+
+export async function renderSingleStemToWav(buffer, isVocals = false, studioVoiceEnabled = false) {
+  if (!isVocals || !studioVoiceEnabled) {
+    return encodeAudioBufferToWav(buffer);
+  }
+  const offline = new OfflineAudioContext(2, buffer.length, buffer.sampleRate);
+  const src = offline.createBufferSource();
+  src.buffer = buffer;
+  connectStudioVoiceChain(offline, src, offline.destination);
+  src.start(0);
+  const rendered = await offline.startRendering();
+  return encodeAudioBufferToWav(rendered);
+}
+
+export async function renderMixToWav(stemBuffers, stemStates, masterVolume = 1.0, studioVoiceEnabled = true) {
   const keys = Object.keys(stemBuffers).filter((k) => stemBuffers[k]);
   if (keys.length === 0) throw new Error('No stem buffers available to export.');
 
@@ -79,7 +134,11 @@ export async function renderMixToWav(stemBuffers, stemStates, masterVolume = 1.0
     const gain = offline.createGain();
     gain.gain.value = gainVal;
 
-    src.connect(panner);
+    if (key === 'vocals' && studioVoiceEnabled) {
+      connectStudioVoiceChain(offline, src, panner);
+    } else {
+      src.connect(panner);
+    }
     panner.connect(gain);
     gain.connect(offline.destination);
     src.start(0);
@@ -87,6 +146,27 @@ export async function renderMixToWav(stemBuffers, stemStates, masterVolume = 1.0
 
   const rendered = await offline.startRendering();
   return encodeAudioBufferToWav(rendered);
+}
+
+export async function exportAudioInFormat(wavBlob, filenameBase, format = 'mp3') {
+  const safeFormat = ['mp3', 'flac', 'wav'].includes(format) ? format : 'wav';
+  if (safeFormat === 'wav') {
+    triggerBlobDownload(wavBlob, `${filenameBase}.wav`);
+    return;
+  }
+
+  const fd = new FormData();
+  fd.append('audio', wavBlob, `${filenameBase}.wav`);
+  const res = await fetch(`/api/transcode?format=${encodeURIComponent(safeFormat)}`, {
+    method: 'POST',
+    body: fd,
+  });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(errJson.error || `Transcode to ${safeFormat.toUpperCase()} failed`);
+  }
+  const outBlob = await res.blob();
+  triggerBlobDownload(outBlob, `${filenameBase}.${safeFormat}`);
 }
 
 export function triggerBlobDownload(blob, filename) {

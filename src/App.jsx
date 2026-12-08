@@ -7,26 +7,32 @@ import TransportBar from './components/TransportBar.jsx';
 import { StemPlayerEngine } from './audio/stemPlayerEngine.js';
 import { runStemSeparation } from './audio/stemSeparator.js';
 import { transcribeVocalsToLyrics } from './audio/whisperLyrics.js';
+import {
+  encodeNotesToMidiBlob,
+  extractMidiFromSelection,
+  generateInspirationTune,
+} from './audio/midiExtractor.js';
 import { DEMO_SYNCED_LYRICS, generateDemoAudioBuffer } from './utils/demoGenerator.js';
 import {
-  encodeAudioBufferToWav,
+  exportAudioInFormat,
   renderMixToWav,
+  renderSingleStemToWav,
   triggerBlobDownload,
 } from './utils/wavEncoder.js';
 
-const DEFAULT_STEM_STATES = {
-  vocals: { volume: 1, muted: false, solo: false, pan: 0 },
-  drums: { volume: 1, muted: false, solo: false, pan: 0 },
-  bass: { volume: 1, muted: false, solo: false, pan: 0 },
-  other: { volume: 1, muted: false, solo: false, pan: 0 },
-};
+const STEM_KEYS_4 = ['vocals', 'drums', 'bass', 'other', 'noise'];
+const STEM_KEYS_6 = ['vocals', 'drums', 'bass', 'piano', 'guitar', 'other', 'noise'];
 
-function cloneStemStates() {
+function createDefaultStemStates() {
   return {
-    vocals: { ...DEFAULT_STEM_STATES.vocals },
-    drums: { ...DEFAULT_STEM_STATES.drums },
-    bass: { ...DEFAULT_STEM_STATES.bass },
-    other: { ...DEFAULT_STEM_STATES.other },
+    vocals: { volume: 1, muted: false, solo: false, pan: 0 },
+    drums: { volume: 1, muted: false, solo: false, pan: 0 },
+    bass: { volume: 1, muted: false, solo: false, pan: 0 },
+    piano: { volume: 1, muted: false, solo: false, pan: 0 },
+    guitar: { volume: 1, muted: false, solo: false, pan: 0 },
+    other: { volume: 1, muted: false, solo: false, pan: 0 },
+    // Noise stem is muted by default for clean studio playback
+    noise: { volume: 1, muted: true, solo: false, pan: 0 },
   };
 }
 
@@ -35,13 +41,24 @@ export default function App() {
   const rawBufferRef = useRef(null);
   const stemBuffersRef = useRef({});
 
-  const [engine, setEngine] = useState('dsp'); // 'dsp' | 'demucs'
+  const [engine, setEngine] = useState('dsp'); // 'dsp' (Quick) | 'demucs' (AI Engine)
+  const [stemCount, setStemCount] = useState(4); // 4 | 6
+  const [exportFormat, setExportFormat] = useState('mp3'); // 'mp3' | 'flac' | 'wav'
+  const [studioVoiceEnabled, setStudioVoiceEnabled] = useState(true);
+
   const [metadata, setMetadata] = useState(null);
   const [hasAudio, setHasAudio] = useState(false);
 
-  const [stemStates, setStemStates] = useState(cloneStemStates);
+  const [stemStates, setStemStates] = useState(createDefaultStemStates);
   const [stemPeaks, setStemPeaks] = useState({});
-  const [stemLevels, setStemLevels] = useState({ vocals: 0, drums: 0, bass: 0, other: 0 });
+  const [stemLevels, setStemLevels] = useState({});
+
+  // MIDI / AI Inspiration Tune state
+  const [midiNotes, setMidiNotes] = useState([]);
+  const [midiKeyLabel, setMidiKeyLabel] = useState('');
+  const [midiMode, setMidiMode] = useState('exact'); // 'exact' | 'inspire'
+  const [midiTone, setMidiTone] = useState('bell');
+  const [midiState, setMidiState] = useState({ volume: 0.75, muted: false, solo: false });
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -67,6 +84,8 @@ export default function App() {
   const [isExportingMix, setIsExportingMix] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
 
+  const activeStemKeys = stemCount === 6 ? STEM_KEYS_6 : STEM_KEYS_4;
+
   // Initialize StemPlayerEngine once
   useEffect(() => {
     const player = new StemPlayerEngine({
@@ -80,10 +99,17 @@ export default function App() {
     };
   }, []);
 
-  // Push stem mixer state changes immediately to Web Audio graph
   useEffect(() => {
     engineRef.current?.setStemStates(stemStates);
   }, [stemStates]);
+
+  useEffect(() => {
+    engineRef.current?.setStudioVoice(studioVoiceEnabled);
+  }, [studioVoiceEnabled]);
+
+  useEffect(() => {
+    engineRef.current?.setMidiTrack(midiNotes, midiState, midiTone);
+  }, [midiNotes, midiState, midiTone]);
 
   // Global keyboard shortcuts (Space = Play/Pause, Home = Rewind)
   useEffect(() => {
@@ -110,7 +136,7 @@ export default function App() {
   }, [hasAudio]);
 
   const processDecodedAudio = useCallback(
-    async (audioBuffer, selectedEngine = engine) => {
+    async (audioBuffer, selectedEngine = engine, selectedStemCount = stemCount) => {
       const player = engineRef.current;
       const ctx = player.ensureContext();
       player.stop(true);
@@ -121,8 +147,8 @@ export default function App() {
       setSeparationProgress(0.04);
       setSeparationPhase(
         selectedEngine === 'demucs'
-          ? 'Preparing AI HTDemucs model...'
-          : 'Splitting stems via Spectral DSP...'
+          ? 'Preparing AI Engine...'
+          : `Splitting ${selectedStemCount} stems + isolating noise (Quick)...`
       );
       setErrorBanner('');
 
@@ -131,6 +157,7 @@ export default function App() {
           audioBuffer,
           audioCtx: ctx,
           engine: selectedEngine,
+          stemCount: selectedStemCount,
           onProgress: (p, phase) => {
             if (typeof p === 'number') setSeparationProgress(p);
             if (phase) setSeparationPhase(phase);
@@ -139,8 +166,22 @@ export default function App() {
 
         stemBuffersRef.current = stemBuffers;
         setStemPeaks(peaks);
-        setStemStates(cloneStemStates());
+        const initialStates = createDefaultStemStates();
+        setStemStates(initialStates);
+
+        // Auto-extract initial MIDI tune from Vocals (muted until user unmutes/solos or clicks Extract/Inspire)
+        const { notes, keyInfo } = extractMidiFromSelection(
+          { vocals: stemBuffers.vocals || audioBuffer },
+          { vocals: { volume: 1, muted: false, solo: false } }
+        );
+        setMidiNotes(notes);
+        setMidiKeyLabel(keyInfo?.label || '');
+        setMidiMode('exact');
+        setMidiState({ volume: 0.7, muted: true, solo: false });
+
         player.loadStems(stemBuffers);
+        player.setStemStates(initialStates);
+        player.setStudioVoice(studioVoiceEnabled);
         setDuration(audioBuffer.duration);
         setCurrentTime(0);
         setLoopEnabled(false);
@@ -151,7 +192,7 @@ export default function App() {
         console.error('Separation failed:', err);
         setErrorBanner(
           selectedEngine === 'demucs'
-            ? `AI HTDemucs failed (${err.message}). Switched to Fast Spectral DSP or retry.`
+            ? `AI Engine unavailable (${err.message}). Switched to Quick Engine.`
             : `Stem separation failed: ${err.message}`
         );
         if (selectedEngine === 'demucs') {
@@ -160,6 +201,7 @@ export default function App() {
             audioBuffer,
             audioCtx: ctx,
             engine: 'dsp',
+            stemCount: selectedStemCount,
             onProgress: (p, phase) => {
               if (typeof p === 'number') setSeparationProgress(p);
               if (phase) setSeparationPhase(phase);
@@ -167,8 +209,10 @@ export default function App() {
           });
           stemBuffersRef.current = stemBuffers;
           setStemPeaks(peaks);
-          setStemStates(cloneStemStates());
+          const initialStates = createDefaultStemStates();
+          setStemStates(initialStates);
           player.loadStems(stemBuffers);
+          player.setStemStates(initialStates);
           setDuration(audioBuffer.duration);
           setCurrentTime(0);
           setLoopEnabled(false);
@@ -180,8 +224,29 @@ export default function App() {
         setIsSeparating(false);
       }
     },
-    [engine]
+    [engine, stemCount, studioVoiceEnabled]
   );
+
+  const handleClearAll = () => {
+    engineRef.current?.stop(true);
+    rawBufferRef.current = null;
+    stemBuffersRef.current = {};
+    setIsPlaying(false);
+    setHasAudio(false);
+    setMetadata(null);
+    setStemPeaks({});
+    setStemLevels({});
+    setStemStates(createDefaultStemStates());
+    setMidiNotes([]);
+    setMidiKeyLabel('');
+    setCurrentTime(0);
+    setDuration(0);
+    setLoopEnabled(false);
+    setLyrics({ source: 'none', isSynced: false, lines: [], rawLrc: '' });
+    setLyricsCandidates([]);
+    setSearchNotice('');
+    setErrorBanner('');
+  };
 
   const handleUploadFile = async (file) => {
     setErrorBanner('');
@@ -206,7 +271,6 @@ export default function App() {
       setLyricsCandidates([]);
       setSearchNotice('');
 
-      // Upload in parallel to extract ID3 tags, album art & LRCLIB synced lyrics
       const formData = new FormData();
       formData.append('audio', file);
       const metaPromise = fetch('/api/upload', { method: 'POST', body: formData })
@@ -214,7 +278,7 @@ export default function App() {
         .catch(() => null);
 
       const [, serverPayload] = await Promise.all([
-        processDecodedAudio(decoded, engine),
+        processDecodedAudio(decoded, engine, stemCount),
         metaPromise,
       ]);
 
@@ -233,7 +297,7 @@ export default function App() {
     setErrorBanner('');
     setIsSeparating(true);
     setSeparationProgress(0.05);
-    setSeparationPhase('Fetching YouTube audio & timed captions...');
+    setSeparationPhase('Extracting YouTube audio & timed captions...');
 
     try {
       const res = await fetch('/api/youtube', {
@@ -259,7 +323,7 @@ export default function App() {
 
       const ctx = engineRef.current.ensureContext();
       const decoded = await ctx.decodeAudioData(arrayBuf);
-      await processDecodedAudio(decoded, engine);
+      await processDecodedAudio(decoded, engine, stemCount);
     } catch (err) {
       setIsSeparating(false);
       setErrorBanner(err.message || 'YouTube extraction failed.');
@@ -272,8 +336,8 @@ export default function App() {
     const demoBuf = generateDemoAudioBuffer(ctx);
     setMetadata({
       title: 'Midnight Studio Pulse (Interactive Demo)',
-      artist: 'StemLab Synthesizer',
-      album: '4-Stem Showcase',
+      artist: 'Honeyfa Synthesizer',
+      album: 'Multi-Stem Showcase',
       duration: demoBuf.duration,
       coverUrl: null,
     });
@@ -284,12 +348,20 @@ export default function App() {
       rawLrc: '',
     });
     setLyricsCandidates([]);
-    await processDecodedAudio(demoBuf, engine);
+    setSearchNotice('');
+    await processDecodedAudio(demoBuf, engine, stemCount);
   };
 
   const handleReseparate = async () => {
     if (!rawBufferRef.current || isSeparating) return;
-    await processDecodedAudio(rawBufferRef.current, engine);
+    await processDecodedAudio(rawBufferRef.current, engine, stemCount);
+  };
+
+  const handleStemCountChange = async (nextCount) => {
+    setStemCount(nextCount);
+    if (rawBufferRef.current && !isSeparating) {
+      await processDecodedAudio(rawBufferRef.current, engine, nextCount);
+    }
   };
 
   // Mixer controls
@@ -322,10 +394,37 @@ export default function App() {
   };
 
   const handleResetAllMix = () => {
-    setStemStates(cloneStemStates());
+    setStemStates(createDefaultStemStates());
+    setMidiState((prev) => ({ ...prev, muted: true, solo: false }));
   };
 
-  // Karaoke & Vocal Isolation shortcuts from Lyrics Panel
+  // MIDI / AI Inspiration Tune actions
+  const handleExtractMidiExact = () => {
+    const { notes, keyInfo } = extractMidiFromSelection(stemBuffersRef.current, stemStates);
+    setMidiNotes(notes);
+    setMidiKeyLabel(keyInfo?.label || '');
+    setMidiMode('exact');
+    setMidiState((prev) => ({ ...prev, muted: false }));
+  };
+
+  const handleGenerateMidiInspire = () => {
+    const { notes: baseNotes } = extractMidiFromSelection(stemBuffersRef.current, stemStates);
+    const { notes: inspNotes, keyInfo } = generateInspirationTune(baseNotes, duration);
+    setMidiNotes(inspNotes);
+    setMidiKeyLabel(keyInfo?.label || '');
+    setMidiMode('inspire');
+    setMidiState((prev) => ({ ...prev, muted: false }));
+  };
+
+  const handleDownloadMidi = () => {
+    if (!midiNotes.length) return;
+    const blob = encodeNotesToMidiBlob(midiNotes, 120);
+    const safeTitle = (metadata?.title || 'track').replace(/[<>:"/\\|?*]+/g, '_');
+    const suffix = midiMode === 'inspire' ? 'inspiration_tune' : 'midi_tune';
+    triggerBlobDownload(blob, `${safeTitle}_${suffix}.mid`);
+  };
+
+  // Karaoke & Vocal Isolation shortcuts
   const handleToggleKaraoke = () => {
     setStemStates((prev) => ({
       ...prev,
@@ -392,22 +491,31 @@ export default function App() {
     engineRef.current?.setLoop(false, 0, duration);
   };
 
-  // Export single stem or full custom mix
-  const handleDownloadStem = (key) => {
+  // Export single stem or full custom mix in MP3 / FLAC / WAV
+  const handleDownloadStem = async (key) => {
     const buf = stemBuffersRef.current[key];
     if (!buf) return;
-    const blob = encodeAudioBufferToWav(buf);
-    const safeTitle = (metadata?.title || 'track').replace(/[<>:"/\\|?*]+/g, '_');
-    triggerBlobDownload(blob, `${safeTitle}_${key}.wav`);
+    try {
+      const wavBlob = await renderSingleStemToWav(buf, key === 'vocals', studioVoiceEnabled);
+      const safeTitle = (metadata?.title || 'track').replace(/[<>:"/\\|?*]+/g, '_');
+      await exportAudioInFormat(wavBlob, `${safeTitle}_${key}`, exportFormat);
+    } catch (err) {
+      setErrorBanner(`Stem export failed: ${err.message}`);
+    }
   };
 
   const handleExportMix = async () => {
     if (!hasAudio || isExportingMix) return;
     setIsExportingMix(true);
     try {
-      const blob = await renderMixToWav(stemBuffersRef.current, stemStates, masterVolume);
+      const wavBlob = await renderMixToWav(
+        stemBuffersRef.current,
+        stemStates,
+        masterVolume,
+        studioVoiceEnabled
+      );
       const safeTitle = (metadata?.title || 'track').replace(/[<>:"/\\|?*]+/g, '_');
-      triggerBlobDownload(blob, `${safeTitle}_custom_mix.wav`);
+      await exportAudioInFormat(wavBlob, `${safeTitle}_honeyfa_mix`, exportFormat);
     } catch (err) {
       setErrorBanner(`Export failed: ${err.message}`);
     } finally {
@@ -460,9 +568,13 @@ export default function App() {
       <SourceInputBar
         onUploadFile={handleUploadFile}
         onSubmitYouTube={handleSubmitYouTube}
+        onClearAll={handleClearAll}
         onLoadDemo={handleLoadDemo}
         engine={engine}
         onEngineChange={setEngine}
+        stemCount={stemCount}
+        onStemCountChange={handleStemCountChange}
+        hasAudio={hasAudio}
         isBusy={isSeparating}
       />
 
@@ -472,7 +584,7 @@ export default function App() {
             <AlertCircle size={15} />
             <span>{errorBanner}</span>
           </div>
-          <button type="button" onClick={() => setErrorBanner('')} style={{ color: '#fca5a5' }}>
+          <button type="button" onClick={() => setErrorBanner('')} style={{ color: '#ffb3ae' }}>
             <X size={15} />
           </button>
         </div>
@@ -482,9 +594,24 @@ export default function App() {
         <TimelineEditor
           metadata={metadata}
           hasAudio={hasAudio}
+          activeStemKeys={activeStemKeys}
           stemPeaks={stemPeaks}
           stemStates={stemStates}
           stemLevels={stemLevels}
+          studioVoiceEnabled={studioVoiceEnabled}
+          onToggleStudioVoice={() => setStudioVoiceEnabled((v) => !v)}
+          midiNotes={midiNotes}
+          midiKeyLabel={midiKeyLabel}
+          midiMode={midiMode}
+          midiTone={midiTone}
+          midiState={midiState}
+          onToggleMidiMute={() => setMidiState((s) => ({ ...s, muted: !s.muted }))}
+          onToggleMidiSolo={() => setMidiState((s) => ({ ...s, solo: !s.solo }))}
+          onMidiVolumeChange={(v) => setMidiState((s) => ({ ...s, volume: v }))}
+          onMidiToneChange={setMidiTone}
+          onExtractMidiExact={handleExtractMidiExact}
+          onGenerateMidiInspire={handleGenerateMidiInspire}
+          onDownloadMidi={handleDownloadMidi}
           duration={duration}
           currentTime={currentTime}
           loopEnabled={loopEnabled}
@@ -540,6 +667,8 @@ export default function App() {
         playbackRate={playbackRate}
         masterVolume={masterVolume}
         loopEnabled={loopEnabled}
+        exportFormat={exportFormat}
+        onExportFormatChange={setExportFormat}
         isExportingMix={isExportingMix}
         onTogglePlay={handleTogglePlay}
         onStopRewind={handleStopRewind}

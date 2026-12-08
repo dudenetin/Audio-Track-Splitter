@@ -1,11 +1,10 @@
-// Web Worker: High-speed STFT + HPSS + Mid-Side + Partition-of-Unity Wiener 4-Stem Separator
-// Separates stereo PCM into: vocals, drums, bass, other (preserving total mix energy cleanly)
+// Web Worker: High-speed STFT + HPSS + Mid-Side + Stationary Noise Floor + Partition-of-Unity Wiener Stem Separator
+// Supports 4-stem (+ noise) and 6-stem (+ noise) separation with exact energy conservation.
 
 const FFT_SIZE = 2048;
 const HOP_SIZE = 512; // 75% overlap -> exact Hann WOLA constant = 1.5
 const NUM_BINS = FFT_SIZE / 2 + 1;
 
-// Precompute FFT tables & periodic Hann window
 const hann = new Float32Array(FFT_SIZE);
 for (let i = 0; i < FFT_SIZE; i++) {
   hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / FFT_SIZE));
@@ -73,7 +72,6 @@ function fftInPlace(re, im, inverse = false) {
   }
 }
 
-// Fast 5-element median using sorting network (zero allocations)
 function median5(a, b, c, d, e) {
   let t;
   if (a > b) { t = a; a = b; b = t; }
@@ -85,10 +83,8 @@ function median5(a, b, c, d, e) {
   return c;
 }
 
-// Fast 7-element median approximation via 2-stage median-of-3 + 5-tap
 function median7(v0, v1, v2, v3, v4, v5, v6) {
   const arr = [v0, v1, v2, v3, v4, v5, v6];
-  // Insertion sort on 7 primitives is ~15 ops and branch-friendly
   for (let i = 1; i < 7; i++) {
     const key = arr[i];
     let j = i - 1;
@@ -108,7 +104,8 @@ function buildPeaks(left, right, numBuckets = 900) {
     const start = b * step;
     const end = Math.min(left.length, start + step);
     let maxVal = 0;
-    for (let i = start; i < end; i += Math.max(1, Math.floor(step / 32))) {
+    const innerStep = Math.max(1, Math.floor(step / 32));
+    for (let i = start; i < end; i += innerStep) {
       const amp = Math.max(Math.abs(left[i]), Math.abs(right[i]));
       if (amp > maxVal) maxVal = amp;
     }
@@ -124,14 +121,40 @@ function smoothRaise(x, low, high) {
   return 0.5 - 0.5 * Math.cos(Math.PI * t);
 }
 
+// Estimate stationary room/hiss noise floor per frequency bin using quietest active frames (12th percentile)
+function estimateNoiseFloor(magMix, numFrames) {
+  const noiseFloor = new Float32Array(NUM_BINS);
+  const stride = Math.max(1, Math.floor(numFrames / 160));
+  const sampleVals = [];
+  for (let k = 0; k < NUM_BINS; k++) {
+    sampleVals.length = 0;
+    for (let f = 0; f < numFrames; f += stride) {
+      const v = magMix[f * NUM_BINS + k];
+      if (v > 1e-6) sampleVals.push(v);
+    }
+    if (sampleVals.length === 0) {
+      noiseFloor[k] = 0;
+    } else {
+      sampleVals.sort((a, b) => a - b);
+      const pIdx = Math.min(sampleVals.length - 1, Math.floor(sampleVals.length * 0.14));
+      noiseFloor[k] = sampleVals[pIdx];
+    }
+  }
+  return noiseFloor;
+}
+
 self.onmessage = (event) => {
   try {
-    const { left: inL, right: inR, sampleRate } = event.data;
+    const { left: inL, right: inR, sampleRate, stemCount = 4 } = event.data;
+    const use6Stems = stemCount === 6;
+    const stemKeys = use6Stems
+      ? ['vocals', 'drums', 'bass', 'piano', 'guitar', 'other', 'noise']
+      : ['vocals', 'drums', 'bass', 'other', 'noise'];
+
     const length = inL.length;
     const numFrames = Math.max(1, Math.ceil((length - FFT_SIZE) / HOP_SIZE) + 1);
     const paddedLen = (numFrames - 1) * HOP_SIZE + FFT_SIZE;
 
-    // 1. Forward STFT pass: compute Mid/Side magnitudes & store complex L/R spectra
     const specLRe = new Float32Array(numFrames * NUM_BINS);
     const specLIm = new Float32Array(numFrames * NUM_BINS);
     const specRRe = new Float32Array(numFrames * NUM_BINS);
@@ -184,51 +207,56 @@ self.onmessage = (event) => {
       }
 
       if (f % 400 === 0) {
-        self.postMessage({ type: 'progress', progress: 0.05 + 0.35 * (f / numFrames), phase: 'Analyzing spectrum (STFT)' });
+        self.postMessage({
+          type: 'progress',
+          progress: 0.05 + 0.32 * (f / numFrames),
+          phase: 'Analyzing audio spectrum (STFT)',
+        });
       }
     }
 
-    // Precompute frequency band weights per bin
+    const noiseFloor = estimateNoiseFloor(magMix, numFrames);
+
     const binHz = sampleRate / FFT_SIZE;
     const bassBand = new Float32Array(NUM_BINS);
     const vocalBand = new Float32Array(NUM_BINS);
     const drumBandBoost = new Float32Array(NUM_BINS);
+    const pianoBand = new Float32Array(NUM_BINS);
+    const guitarBand = new Float32Array(NUM_BINS);
+    const rumbleHissBand = new Float32Array(NUM_BINS);
 
     for (let k = 0; k < NUM_BINS; k++) {
       const hz = k * binHz;
-      // Bass fundamental + low harmonic region (<230 Hz)
-      bassBand[k] = 1 - smoothRaise(hz, 125, 245);
-      // Vocal presence & core formants (170 Hz - 7.5 kHz)
-      vocalBand[k] = smoothRaise(hz, 145, 290) * (1 - smoothRaise(hz, 5200, 9200));
-      // Drums: kick (<150 Hz), snare body/crack (1.5-5 kHz), hi-hats (>6.5 kHz)
-      const kickW = 1 - smoothRaise(hz, 95, 165);
-      const hatW = smoothRaise(hz, 5800, 9500);
+      bassBand[k] = smoothRaise(hz, 32, 55) * (1 - smoothRaise(hz, 125, 245));
+      vocalBand[k] = smoothRaise(hz, 130, 270) * (1 - smoothRaise(hz, 5400, 9400));
+      const kickW = smoothRaise(hz, 38, 60) * (1 - smoothRaise(hz, 95, 165));
+      const hatW = smoothRaise(hz, 5800, 9500) * (1 - smoothRaise(hz, 14500, 18500));
       drumBandBoost[k] = Math.min(1.4, 0.72 + kickW * 0.45 + hatW * 0.55);
+
+      pianoBand[k] = smoothRaise(hz, 180, 320) * (1 - smoothRaise(hz, 2400, 4200));
+      guitarBand[k] = smoothRaise(hz, 550, 1100) * (1 - smoothRaise(hz, 6500, 10500));
+
+      // Sub-sonic rumble (<45 Hz) + ultrasonic hiss (>15.5 kHz) belong in Noise / Ambience
+      const subRumble = 1 - smoothRaise(hz, 28, 52);
+      const topHiss = smoothRaise(hz, 14800, 17500);
+      rumbleHissBand[k] = Math.max(subRumble, topHiss);
     }
 
-    // Allocate 4 output stem buffers
-    const outVocalsL = new Float32Array(paddedLen);
-    const outVocalsR = new Float32Array(paddedLen);
-    const outDrumsL = new Float32Array(paddedLen);
-    const outDrumsR = new Float32Array(paddedLen);
-    const outBassL = new Float32Array(paddedLen);
-    const outBassR = new Float32Array(paddedLen);
-    const outOtherL = new Float32Array(paddedLen);
-    const outOtherR = new Float32Array(paddedLen);
-
-    const wV = new Float32Array(NUM_BINS);
-    const wD = new Float32Array(NUM_BINS);
-    const wB = new Float32Array(NUM_BINS);
-    const wO = new Float32Array(NUM_BINS);
+    const outputs = {};
+    const masks = {};
+    for (const key of stemKeys) {
+      outputs[key] = {
+        left: new Float32Array(paddedLen),
+        right: new Float32Array(paddedLen),
+      };
+      masks[key] = new Float32Array(NUM_BINS);
+    }
 
     const tRe = new Float32Array(FFT_SIZE);
     const tIm = new Float32Array(FFT_SIZE);
-
     const overlapNorm = 1 / 1.5;
 
-    // Helper: Reconstruct stereo stem for one frame using a real-valued spectral mask
     const synthStemFrame = (frameStart, mask, base, outL, outR) => {
-      // Left channel
       for (let k = 0; k < NUM_BINS; k++) {
         const m = mask[k];
         tRe[k] = specLRe[base + k] * m;
@@ -245,7 +273,6 @@ self.onmessage = (event) => {
         outL[frameStart + i] += tRe[i] * hann[i] * overlapNorm;
       }
 
-      // Right channel
       for (let k = 0; k < NUM_BINS; k++) {
         const m = mask[k];
         tRe[k] = specRRe[base + k] * m;
@@ -263,7 +290,6 @@ self.onmessage = (event) => {
       }
     };
 
-    // 2. HPSS + Mid-Side + Partition-of-Unity Wiener Masking + iSTFT synthesis
     const EPS = 1e-8;
     for (let f = 0; f < numFrames; f++) {
       const fM2 = Math.max(0, f - 2) * NUM_BINS;
@@ -277,7 +303,12 @@ self.onmessage = (event) => {
         const ms = magSide[f0 + k];
         const mTot = magMix[f0 + k];
 
-        // Temporal harmonic continuity (median over 5 frames, stride 2 -> ~90 ms)
+        // Stationary noise ratio + rumble/hiss isolation
+        const nf = noiseFloor[k] * 1.15;
+        const statNoiseRatio = nf > EPS ? Math.min(0.95, Math.pow(nf / (mTot + EPS), 2)) : 0;
+        const noiseWeight = Math.min(0.96, Math.max(rumbleHissBand[k] * 0.9, statNoiseRatio * 0.85));
+        const cleanSignalWeight = 1 - noiseWeight;
+
         const hMed = median5(
           magMix[fM2 + k],
           magMix[fM1 + k],
@@ -286,7 +317,6 @@ self.onmessage = (event) => {
           magMix[fP2 + k]
         );
 
-        // Spectral percussive broadband energy (median over 7 frequency bins)
         const kM3 = Math.max(0, k - 3);
         const kM2 = Math.max(0, k - 2);
         const kM1 = Math.max(0, k - 1);
@@ -309,92 +339,96 @@ self.onmessage = (event) => {
         const harmRatio = h2 / hpSum;
         const percRatio = p2 / hpSum;
 
-        // Stereo center dominance (vocals & bass are typically center-weighted)
         const mm2 = mm * mm;
         const ms2 = ms * ms;
         const centerDominance = mm2 / (mm2 + ms2 * 1.65 + EPS);
+        const wideStereo = 1 - centerDominance;
 
-        // Compute raw affinities for each stem
         const rawBass = bassBand[k] * (0.4 + 0.6 * harmRatio) * (0.35 + 0.65 * centerDominance);
         const rawDrums = percRatio * drumBandBoost[k] * (k * binHz < 140 ? 1.15 : 1.0);
         const rawVocals = vocalBand[k] * Math.pow(centerDominance, 1.45) * (0.35 + 0.65 * harmRatio);
 
-        // Residual instruments (wide stereo chords/guitars/synths + non-vocal mid harmonics)
-        const wideStereo = 1 - centerDominance;
-        const rawOther = Math.max(
-          0.02,
-          (wideStereo * (0.55 + 0.45 * harmRatio) + 0.28 * harmRatio * (1 - bassBand[k])) *
-            (1 - 0.45 * rawDrums)
-        );
+        masks.noise[k] = noiseWeight;
 
-        // Soft power scaling for cleaner stem isolation while conserving sum == 1.0
-        const sV = rawVocals * rawVocals;
-        const sD = rawDrums * rawDrums;
-        const sB = rawBass * rawBass;
-        const sO = rawOther * rawOther;
-        const norm = 1 / (sV + sD + sB + sO + EPS);
+        if (!use6Stems) {
+          const rawOther = Math.max(
+            0.02,
+            (wideStereo * (0.55 + 0.45 * harmRatio) + 0.28 * harmRatio * (1 - bassBand[k])) *
+              (1 - 0.45 * rawDrums)
+          );
+          const sV = rawVocals * rawVocals;
+          const sD = rawDrums * rawDrums;
+          const sB = rawBass * rawBass;
+          const sO = rawOther * rawOther;
+          const norm = cleanSignalWeight / (sV + sD + sB + sO + EPS);
+          masks.vocals[k] = sV * norm;
+          masks.drums[k] = sD * norm;
+          masks.bass[k] = sB * norm;
+          masks.other[k] = sO * norm;
+        } else {
+          const prevMag = magMix[fM1 + k];
+          const onsetFactor = Math.max(0, Math.min(1, (mTot - prevMag) / (mTot + EPS)));
+          const instrBase = Math.max(
+            0.02,
+            (wideStereo * (0.6 + 0.4 * harmRatio) + 0.26 * harmRatio * (1 - bassBand[k])) *
+              (1 - 0.4 * rawDrums)
+          );
 
-        wV[k] = sV * norm;
-        wD[k] = sD * norm;
-        wB[k] = sB * norm;
-        wO[k] = sO * norm;
+          const rawPiano = instrBase * pianoBand[k] * (0.55 + 0.45 * harmRatio) * (0.65 + 0.35 * (1 - wideStereo * 0.4));
+          const rawGuitar = instrBase * guitarBand[k] * (0.45 + 0.55 * wideStereo) * (0.65 + 0.35 * onsetFactor);
+          const rawOther = Math.max(
+            0.015,
+            instrBase * (0.42 + 0.58 * wideStereo) * (1 - 0.45 * pianoBand[k]) * (1 - 0.35 * onsetFactor)
+          );
+
+          const sV = rawVocals * rawVocals;
+          const sD = rawDrums * rawDrums;
+          const sB = rawBass * rawBass;
+          const sP = rawPiano * rawPiano;
+          const sG = rawGuitar * rawGuitar;
+          const sO = rawOther * rawOther;
+          const norm = cleanSignalWeight / (sV + sD + sB + sP + sG + sO + EPS);
+
+          masks.vocals[k] = sV * norm;
+          masks.drums[k] = sD * norm;
+          masks.bass[k] = sB * norm;
+          masks.piano[k] = sP * norm;
+          masks.guitar[k] = sG * norm;
+          masks.other[k] = sO * norm;
+        }
       }
 
       const frameStart = f * HOP_SIZE;
-      synthStemFrame(frameStart, wV, f0, outVocalsL, outVocalsR);
-      synthStemFrame(frameStart, wD, f0, outDrumsL, outDrumsR);
-      synthStemFrame(frameStart, wB, f0, outBassL, outBassR);
-      synthStemFrame(frameStart, wO, f0, outOtherL, outOtherR);
+      for (const key of stemKeys) {
+        synthStemFrame(frameStart, masks[key], f0, outputs[key].left, outputs[key].right);
+      }
 
       if (f % 350 === 0) {
-        self.postMessage({ type: 'progress', progress: 0.4 + 0.55 * (f / numFrames), phase: 'Separating stems (HPSS + Wiener)' });
+        self.postMessage({
+          type: 'progress',
+          progress: 0.38 + 0.57 * (f / numFrames),
+          phase: use6Stems
+            ? 'Separating 6 stems + isolating room noise'
+            : 'Separating 4 stems + isolating room noise',
+        });
       }
     }
 
-    // Trim back to original sample length
-    const vocalsL = outVocalsL.slice(0, length);
-    const vocalsR = outVocalsR.slice(0, length);
-    const drumsL = outDrumsL.slice(0, length);
-    const drumsR = outDrumsR.slice(0, length);
-    const bassL = outBassL.slice(0, length);
-    const bassR = outBassR.slice(0, length);
-    const otherL = outOtherL.slice(0, length);
-    const otherR = outOtherR.slice(0, length);
+    const stems = {};
+    const peaks = {};
+    const transferables = [];
 
-    const peaks = {
-      vocals: buildPeaks(vocalsL, vocalsR),
-      drums: buildPeaks(drumsL, drumsR),
-      bass: buildPeaks(bassL, bassR),
-      other: buildPeaks(otherL, otherR),
-    };
+    for (const key of stemKeys) {
+      const l = outputs[key].left.slice(0, length);
+      const r = outputs[key].right.slice(0, length);
+      const pk = buildPeaks(l, r);
+      stems[key] = { left: l, right: r };
+      peaks[key] = pk;
+      transferables.push(l.buffer, r.buffer, pk.buffer);
+    }
 
-    self.postMessage({ type: 'progress', progress: 1, phase: 'Finalizing waveforms' });
-    self.postMessage(
-      {
-        type: 'complete',
-        stems: {
-          vocals: { left: vocalsL, right: vocalsR },
-          drums: { left: drumsL, right: drumsR },
-          bass: { left: bassL, right: bassR },
-          other: { left: otherL, right: otherR },
-        },
-        peaks,
-      },
-      [
-        vocalsL.buffer,
-        vocalsR.buffer,
-        drumsL.buffer,
-        drumsR.buffer,
-        bassL.buffer,
-        bassR.buffer,
-        otherL.buffer,
-        otherR.buffer,
-        peaks.vocals.buffer,
-        peaks.drums.buffer,
-        peaks.bass.buffer,
-        peaks.other.buffer,
-      ]
-    );
+    self.postMessage({ type: 'progress', progress: 1, phase: 'Finalizing studio stems' });
+    self.postMessage({ type: 'complete', stems, peaks }, transferables);
   } catch (err) {
     self.postMessage({ type: 'error', error: err.message || 'DSP stem separation failed.' });
   }

@@ -7,7 +7,7 @@ export const DEMO_SYNCED_LYRICS = [
   { id: 'demo-2', time: 8.0, endTime: 12.0, text: 'Solo the vocals or drop out the bass' },
   { id: 'demo-3', time: 12.0, endTime: 16.0, text: 'Every frequency finds its own space' },
   { id: 'demo-4', time: 16.0, endTime: 20.0, text: 'Lock in the chorus and loop the refrain' },
-  { id: 'demo-5', time: 20.0, endTime: 24.0, text: 'StemLab Studio running crystal in your lane' },
+  { id: 'demo-5', time: 20.0, endTime: 24.0, text: 'Honeyfa Studio running crystal in your lane' },
 ];
 
 export function generateDemoAudioBuffer(audioCtx) {

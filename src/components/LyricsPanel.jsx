@@ -230,20 +230,22 @@ export default function LyricsPanel({
             <Sparkles size={13} />
             {isTranscribing ? 'Transcribing...' : 'AI Transcribe'}
           </button>
-          <button
-            type="button"
-            className={`btn ${activeDrawer === 'tapsync' ? 'btn-active' : 'btn-secondary'}`}
-            style={{ padding: '5px 9px', fontSize: 11.5 }}
-            disabled={!hasAudio || lines.length === 0}
-            onClick={() => {
-              setTapIndex(0);
-              setActiveDrawer(activeDrawer === 'tapsync' ? null : 'tapsync');
-            }}
-            title="Manually tap timestamps as audio plays"
-          >
-            <Wand2 size={13} />
-            Tap-Sync
-          </button>
+          {!isSynced && lines.length > 0 && (
+            <button
+              type="button"
+              className={`btn ${activeDrawer === 'tapsync' ? 'btn-active' : 'btn-secondary'}`}
+              style={{ padding: '5px 9px', fontSize: 11.5 }}
+              disabled={!hasAudio}
+              onClick={() => {
+                setTapIndex(0);
+                setActiveDrawer(activeDrawer === 'tapsync' ? null : 'tapsync');
+              }}
+              title="Tap timestamps as audio plays"
+            >
+              <Wand2 size={13} />
+              Tap-Sync
+            </button>
+          )}
           <button
             type="button"
             className={`btn ${activeDrawer === 'edit' ? 'btn-active' : 'btn-secondary'}`}

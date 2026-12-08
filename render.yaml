@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: stemlab-audio-track-splitter
+    name: honeyfa-studio
     runtime: docker
     plan: free
     autoDeploy: true

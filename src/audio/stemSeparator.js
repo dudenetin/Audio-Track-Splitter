@@ -19,7 +19,7 @@ export function computeWaveformPeaks(audioBuffer, numBuckets = 900) {
   return peaks;
 }
 
-export function separateWithDspWorker(audioBuffer, audioCtx, onProgress) {
+export function separateWithDspWorker(audioBuffer, audioCtx, stemCount = 4, onProgress) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./dspSeparator.worker.js', import.meta.url), {
       type: 'module',
@@ -38,8 +38,7 @@ export function separateWithDspWorker(audioBuffer, audioCtx, onProgress) {
       } else if (msg.type === 'complete') {
         worker.terminate();
         const stemBuffers = {};
-        for (const key of ['vocals', 'drums', 'bass', 'other']) {
-          const s = msg.stems[key];
+        for (const [key, s] of Object.entries(msg.stems)) {
           const buf = audioCtx.createBuffer(2, s.left.length, sampleRate);
           buf.copyToChannel(s.left, 0);
           buf.copyToChannel(s.right, 1);
@@ -58,15 +57,15 @@ export function separateWithDspWorker(audioBuffer, audioCtx, onProgress) {
     };
 
     worker.postMessage(
-      { left: leftCopy, right: rightCopy, sampleRate },
+      { left: leftCopy, right: rightCopy, sampleRate, stemCount },
       [leftCopy.buffer, rightCopy.buffer]
     );
   });
 }
 
-export async function runStemSeparation({ audioBuffer, audioCtx, engine = 'dsp', onProgress }) {
+export async function runStemSeparation({ audioBuffer, audioCtx, engine = 'dsp', stemCount = 4, onProgress }) {
   if (engine === 'demucs') {
-    return await separateWithAiDemucs(audioBuffer, audioCtx, onProgress);
+    return await separateWithAiDemucs(audioBuffer, audioCtx, stemCount, onProgress);
   }
-  return await separateWithDspWorker(audioBuffer, audioCtx, onProgress);
+  return await separateWithDspWorker(audioBuffer, audioCtx, stemCount, onProgress);
 }
